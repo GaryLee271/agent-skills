@@ -49,7 +49,9 @@ description: "通用多智能体主控编排流程（Kettu）。当用户在代�
 1. **按需调研**：复杂问题先派 `调研` 只读排查；清楚的问题直接跳过。
 2. **准备并确认方案**：需要出图时派给 `设计`，将图交用户确认。用户要求「先复核方案」时，把当前方案、需求和相关证据交给独立的 `复核` 会话。主控结合复核意见定稿，讲清要改什么、为什么改，待用户确认后再派实施。
 3. **派发实施**：首次用 `start_session`，返工或续做用 `send_message` 发给原 `实施` 会话。
-4. **读取结果**：收到 Kettu 完成唤醒后，用 `get_session` 读取完整回复（若过长被截断，用 `reply_offset` 续读）；需要核对中间操作细节时用 `read_session_history`。
+4. **读取结果并清理未读**：收到 Kettu 完成唤醒后，用 `get_session` 读取完整回复（若过长被截断，用 `reply_offset` 续读）；需要核对中间操作细节时用 `read_session_history`。确认读取完毕后按以下规则处理未读状态：
+   - **子会话标已读**：立即调用 `mark_session_read(id=<子会话id>)`（若子会话在远程配对主机上，传入对应 `host`）将该子会话标为已读，避免长期保留角色会话时侧边栏堆积红点。
+   - **主会话按需标已读**：若本回合由子会话回调触发且只是**主控内部自动推进下一棒**（例如调研/实施完成后直接续派复核或下一步，**无需用户立刻介入**），顺手调用 `mark_session_read()`（不传 `id`）预约在本回合正常结束时保持主控会话已读；若本回合是**向用户汇报待拍板方案、发送手动验收用例或汇报异常/阻塞**，则保留主控未读提醒以便用户及时查看。
 5. **派发实施后的代码复核**：将改动范围与核对重点发给 `复核` 会话。Prompt 中必须明确要求：
    - 严禁修改任何文件；
    - 优先一次性完整读取核心改动文件，聚焦本次 diff 与直接调用链；
@@ -66,4 +68,4 @@ description: "通用多智能体主控编排流程（Kettu）。当用户在代�
 - **可选 5 分钟看门狗**：
   - 若当前主控恰好自带 `schedule` 定时工具（如部分内置支持定时器的客户端），派活时可顺手挂 1 个 300 秒单次检查（`TimerCondition: "any"`）。到点若仍未收到完成通知，用 `read_session_history`（`limit: 2`）看进展：有活跃输出/工具调用就继续等且不再续设闹钟；若满 5 分钟仍 0 输出且 0 工具调用（假死），调 `stop_session(cascade: true)` 并优先用 `send_message` 对原会话重试 1 次（仍失败再交给用户）。
   - 若当前主控没有 `schedule` 工具（多数智能体如此），无需强求定时检查，直接等 Kettu 自动回调；若明显久等无反应或用户询问进展，再用 `read_session_history` 排查，确认假死就 `stop_session(cascade: true)` 后汇报或重试 1 次。
-- **工具调用兼容**：若当前环境直接暴露了 `rename_session`、`read_session_history`、`stop_session` 等工具则直接调用；若部分工具收在 `call_kettu_tool` 下，则通过 `call_kettu_tool(tool=..., arguments=...)` 调用。
+- **工具调用兼容**：若当前环境直接暴露了 `rename_session`、`read_session_history`、`stop_session`、`mark_session_read` 等工具则直接调用；若部分工具收在 `call_kettu_tool` 下，则通过 `call_kettu_tool(tool=..., arguments=...)` 调用。若当前环境尚未提供 `mark_session_read`（如低于 Kettu `0.1.57`），直接跳过标已读步骤即可，勿因此阻塞主流程。
